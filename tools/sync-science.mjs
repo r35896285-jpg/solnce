@@ -1,0 +1,12 @@
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import {fileURLToPath} from 'node:url';
+const root=new URL('../',import.meta.url); const base=fileURLToPath(root);
+const dest=(p)=>path.join(base,'public',p);
+async function get(url){const r=await fetch(url,{signal:AbortSignal.timeout(180000)});if(!r.ok)throw Error(`${r.status}: ${url}`);return Buffer.from(await r.arrayBuffer());}
+async function save(p,b){await fs.mkdir(path.dirname(dest(p)),{recursive:true});await fs.writeFile(dest(p)+'.tmp',b);await fs.rename(dest(p)+'.tmp',dest(p));}
+const manifest={}; async function task(name,fn){try{await fn();console.log('OK',name);}catch(e){console.error('FAILED',name,e.message);process.exitCode=1;}}
+for(const [id,file] of Object.entries({sun:'sun',mercury:'mercury',venus:'venus_atmosphere',earth:'earth_daymap',mars:'mars',jupiter:'jupiter',saturn:'saturn',uranus:'uranus',neptune:'neptune',moon:'moon'})) await task(id,async()=>{for(const res of ['8k','2k']){try{const url=`https://www.solarsystemscope.com/textures/download/${res}_${file}.jpg`;const b=await get(url);if(b[0]!==255||b[1]!==216)throw Error('Not JPEG');await save(`science/${id}.jpg`,b);manifest[id]={url,res};return;}catch(e){if(res==='2k')throw e;}}});
+await save('science/manifest.json',JSON.stringify(manifest));
+await task('HYG stars',async()=>{const b=await get('https://raw.githubusercontent.com/astronexus/HYG-Database/main/hyg/CURRENT/hygdata_v41.csv');const lines=b.toString().trim().split(/\r?\n/);const headers=lines.shift().split(',');const ix=k=>headers.indexOf(k);if(ix('ra')<0||ix('dec')<0)throw Error('Invalid headers');const rows=[];for(const line of lines){const c=line.match(/(?:"(?:[^"]|"")*"|[^,]*)(?:,|$)/g)?.map(v=>v.replace(/,$/,'').replace(/^"|"$/g,''))||[];const n=k=>c[ix(k)]?.trim()?Number(c[ix(k)]):null;const ra=n('ra'),dec=n('dec'),mag=n('mag');if(ra===null||dec===null||mag===null||![ra,dec,mag].every(Number.isFinite)||c[ix('proper')]==='Sol')continue;rows.push({id:c[ix('id')],name:c[ix('proper')]||`HIP ${c[ix('hip')]||'—'} / HYG ${c[ix('id')]}`,ra:ra*15,dec,mag,dist:n('dist'),spect:c[ix('spect')],lum:n('lum'),absmag:n('absmag')});}if(rows.length<100000)throw Error('Incomplete HYG');await save('catalog/stars.json',JSON.stringify(rows));});
+for(const [file,url] of [['moons.html','https://ssd.jpl.nasa.gov/sats/elem/'],['moon-discovery.html','https://ssd.jpl.nasa.gov/sats/discovery.html'],['moon-physical.html','https://ssd.jpl.nasa.gov/sats/phys_par/']]) await task(file,async()=>save('catalog/'+file,await get(url)));
